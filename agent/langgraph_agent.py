@@ -8,9 +8,9 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from typing_extensions import Literal
 
 from memory.storage import MemoryStorage
-from memory.semantic_store import SemanticStore
+from memory.mem0_store import Mem0MemoryStore
 from memory.extractor import MemoryExtractor
-from memory.retriever import IntelligentRetriever
+from memory.mem0_retriever import Mem0IntelligentRetriever
 from safety.audit_logger import AuditLogger
 from safety.guardrails import InputGuardrails
 from safety.advanced_guardrails import AdvancedGuardrails
@@ -48,9 +48,9 @@ class LangGraphSalesAgent:
         
         # Memory components
         self.storage = MemoryStorage()
-        self.semantic_store = SemanticStore()
+        self.mem0_store = Mem0MemoryStore()
         self.extractor = MemoryExtractor()
-        self.retriever = IntelligentRetriever()
+        self.retriever = Mem0IntelligentRetriever()
         self.memory_privacy = MemoryPrivacy()
         
         # Safety components
@@ -439,10 +439,15 @@ Remember: Use integrated understanding, not verbatim quotes.
         conversation_history.append({"role": "user", "content": user_message})
         conversation_history.append({"role": "assistant", "content": response_text})
         
-        # Store in semantic store
-        conversation_text = f"User: {user_message}\nAgent: {response_text}"
-        self.semantic_store.store_conversation(
-            user_id, session_id, conversation_text,
+        # Store in mem0
+        messages = [
+            {"role": "user", "content": user_message},
+            {"role": "assistant", "content": response_text}
+        ]
+        self.mem0_store.add_conversation(
+            user_id=user_id,
+            session_id=session_id,
+            messages=messages,
             metadata={"session_number": session_number}
         )
         

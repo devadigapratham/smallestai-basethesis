@@ -70,6 +70,20 @@ class ConversationEngine:
                 "safety_metadata": safety_metadata
             }
         
+        # STEP 1.7: Interruption/Callback detection
+        interruption_detected, interruption_type, preferred_time = self._detect_interruption(user_message)
+        if interruption_detected:
+            return {
+                "response": self._handle_interruption(interruption_type, preferred_time, session_number),
+                "token_count": 0,
+                "latency_ms": (time.time() - start_time) * 1000,
+                "safety_blocked": False,
+                "interruption_detected": True,
+                "interruption_type": interruption_type,
+                "preferred_time": preferred_time,
+                "safety_metadata": safety_metadata
+            }
+        
         # STEP 2: Ambiguity detection
         is_ambiguous, ambiguity_type, clarification = self.ambiguity_handler.detect_ambiguity(
             user_message, safety_context or {}
@@ -322,6 +336,40 @@ Remember: Use integrated understanding, not verbatim quotes.
 """
         
         return prompt
+    
+    def _detect_interruption(self, user_message: str) -> tuple:
+        message_lower = user_message.lower()
+        
+        interruption_patterns = [
+            (r'call.*back|call.*later|reach.*later', 'callback', None),
+            (r'not.*now|busy|occupied|in.*meeting|can.*t.*talk', 'busy', None),
+            (r'call.*tomorrow|tomorrow.*call', 'callback', 'tomorrow'),
+            (r'call.*later.*today|later.*today', 'callback', 'later today'),
+            (r'call.*next.*week|next.*week', 'callback', 'next week'),
+            (r'call.*(?:in|after).*(\d+).*(?:hour|minute)', 'callback', None),
+            (r'not.*interested.*now|maybe.*later', 'callback', None),
+            (r'have.*to.*go|need.*to.*leave|gotta.*go', 'busy', None),
+        ]
+        
+        for pattern, interruption_type, default_time in interruption_patterns:
+            if re.search(pattern, message_lower):
+                preferred_time = default_time
+                if not preferred_time:
+                    time_match = re.search(r'(?:tomorrow|today|next week|later|in \d+)', message_lower)
+                    if time_match:
+                        preferred_time = time_match.group(0)
+                return True, interruption_type, preferred_time
+        
+        return False, None, None
+    
+    def _handle_interruption(self, interruption_type: str, preferred_time: Optional[str], session_number: int) -> str:
+        if interruption_type == 'callback':
+            if preferred_time:
+                return f"Absolutely, I understand. I'll make sure to reach out to you {preferred_time}. Is there a specific time that works best for you? I'll note it down and we can continue our conversation then. Have a great day!"
+            else:
+                return "Of course, I completely understand. When would be a good time for me to call you back? I can reach out later today, tomorrow, or whenever works best for you. Just let me know what's convenient!"
+        else:  # busy
+            return "No problem at all! I understand you're busy right now. Would you like me to call back later today, or would tomorrow work better? I'm flexible and happy to work around your schedule."
     
     def _estimate_tokens(self, text: str) -> int:
         return len(text) // 4

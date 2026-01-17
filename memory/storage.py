@@ -9,6 +9,7 @@ from config import DB_PATH
 Base = declarative_base()
 
 
+# SQLAlchemy Model for Sessions
 class Session(Base):
     __tablename__ = "sessions"
     
@@ -19,6 +20,7 @@ class Session(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+# SQLAlchemy Model for Facts
 class Fact(Base):
     __tablename__ = "facts"
     
@@ -29,7 +31,7 @@ class Fact(Base):
     extracted_at = Column(DateTime, default=datetime.utcnow)
     confidence = Column(Float, default=1.0)
 
-
+# SQLAlchemy Model for Implications
 class Implication(Base):
     __tablename__ = "implications"
     
@@ -40,6 +42,21 @@ class Implication(Base):
     meta_data = Column(Text)
     calculated_at = Column(DateTime, default=datetime.utcnow)
     confidence = Column(Float, default=1.0)
+
+# SQLAlchemy Model for Callback (handles user interruptions)
+class Callback(Base):
+    __tablename__ = "callbacks"
+    
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String, nullable=False)
+    session_id = Column(Integer, nullable=False)
+    session_number = Column(Integer, nullable=False)
+    requested_at = Column(DateTime, default=datetime.utcnow)
+    preferred_time = Column(String)  # "later today", "tomorrow", "next week", etc.
+    reason = Column(Text)  # User's reason for callback
+    conversation_state = Column(Text)  # JSON string of conversation history
+    status = Column(String, default="pending")  # pending, completed, cancelled
+    completed_at = Column(DateTime, nullable=True)
 
 
 class MemoryStorage:
@@ -158,3 +175,50 @@ class MemoryStorage:
         result = [{"id": s.id, "session_number": s.session_number, "date": s.date} for s in sessions]
         session.close()
         return result
+    
+    def create_callback(self, user_id: str, session_id: int, session_number: int, 
+                       preferred_time: str = None, reason: str = None, 
+                       conversation_state: str = None) -> int:
+        session = self.Session()
+        callback = Callback(
+            user_id=user_id,
+            session_id=session_id,
+            session_number=session_number,
+            preferred_time=preferred_time,
+            reason=reason,
+            conversation_state=conversation_state,
+            status="pending"
+        )
+        session.add(callback)
+        session.commit()
+        callback_id = callback.id
+        session.close()
+        return callback_id
+    
+    def get_pending_callbacks(self, user_id: str = None) -> List[Dict]:
+        session = self.Session()
+        query = session.query(Callback).filter(Callback.status == "pending")
+        if user_id:
+            query = query.filter(Callback.user_id == user_id)
+        callbacks = query.order_by(Callback.requested_at).all()
+        result = [{
+            "id": c.id,
+            "user_id": c.user_id,
+            "session_id": c.session_id,
+            "session_number": c.session_number,
+            "preferred_time": c.preferred_time,
+            "reason": c.reason,
+            "requested_at": c.requested_at.isoformat() if c.requested_at else None,
+            "conversation_state": json.loads(c.conversation_state) if c.conversation_state else None
+        } for c in callbacks]
+        session.close()
+        return result
+    
+    def mark_callback_completed(self, callback_id: int):
+        session = self.Session()
+        callback = session.query(Callback).filter(Callback.id == callback_id).first()
+        if callback:
+            callback.status = "completed"
+            callback.completed_at = datetime.utcnow()
+            session.commit()
+        session.close()

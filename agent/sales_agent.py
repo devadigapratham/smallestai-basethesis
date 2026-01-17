@@ -1,8 +1,9 @@
 from typing import List, Dict, Optional
+import json
 from memory.storage import MemoryStorage
-from memory.semantic_store import SemanticStore
+from memory.mem0_store import Mem0MemoryStore
 from memory.extractor import MemoryExtractor
-from memory.retriever import IntelligentRetriever
+from memory.mem0_retriever import Mem0IntelligentRetriever
 from agent.conversation_engine import ConversationEngine
 from safety.audit_logger import AuditLogger
 from safety.guardrails import InputGuardrails
@@ -14,9 +15,9 @@ class SalesAgent:
     
     def __init__(self):
         self.storage = MemoryStorage()
-        self.semantic_store = SemanticStore()
+        self.mem0_store = Mem0MemoryStore()
         self.extractor = MemoryExtractor()
-        self.retriever = IntelligentRetriever()
+        self.retriever = Mem0IntelligentRetriever()
         self.conversation_engine = ConversationEngine()
         self.audit_logger = AuditLogger()
         self.input_guardrails = InputGuardrails()
@@ -117,18 +118,34 @@ class SalesAgent:
                 user_message
             )
         
-        # Store conversation in semantic store (only if safe)
-        if not result.get("safety_blocked"):
-            conversation_text = f"User: {user_message}\nAgent: {result['response']}"
-            self.semantic_store.store_conversation(
-                self.current_user_id,
-                self.current_session_id,
-                conversation_text,
+        # Store conversation in mem0 (only if safe)
+        if not result.get("safety_blocked") and not result.get("interruption_detected"):
+            messages = [
+                {"role": "user", "content": user_message},
+                {"role": "assistant", "content": result['response']}
+            ]
+            self.mem0_store.add_conversation(
+                user_id=self.current_user_id,
+                session_id=self.current_session_id,
+                messages=messages,
                 metadata={"session_number": self.current_session_number}
             )
         
+        # Handle interruption/callback request
+        if result.get("interruption_detected"):
+            conversation_state = json.dumps(self.conversation_history) if self.conversation_history else None
+            callback_id = self.storage.create_callback(
+                user_id=self.current_user_id,
+                session_id=self.current_session_id,
+                session_number=self.current_session_number,
+                preferred_time=result.get("preferred_time"),
+                reason=user_message,
+                conversation_state=conversation_state
+            )
+            result["callback_id"] = callback_id
+        
         # Extract and store facts/implications (after Session 1)
-        if self.current_session_number == 1 and not result.get("safety_blocked"):
+        if self.current_session_number == 1 and not result.get("safety_blocked") and not result.get("interruption_detected"):
             self._extract_and_store_memory()
         
         return {
@@ -138,7 +155,9 @@ class SalesAgent:
             "generation_latency_ms": result.get("latency_ms", 0),
             "total_latency_ms": context["retrieval_latency_ms"] + result.get("latency_ms", 0),
             "safety_metadata": result.get("safety_metadata", {}),
-            "confidence": result.get("confidence", 1.0)
+            "confidence": result.get("confidence", 1.0),
+            "interruption_detected": result.get("interruption_detected", False),
+            "callback_id": result.get("callback_id")
         }
     
     def _extract_and_store_memory(self):

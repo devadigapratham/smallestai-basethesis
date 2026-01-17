@@ -9,3 +9,4 @@ langgraph>=0.2.0
 langchain>=0.3.0
 langchain-openai>=0.1.0
 pytest>=7.0.0
+# mem0ai>=1.0.0  # Optional: Install with 'pip install mem0ai' if available, otherwise falls back to semantic_store
